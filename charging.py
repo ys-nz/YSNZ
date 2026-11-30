@@ -115,7 +115,7 @@ def print_banner(operation_mode):
     else:
         title = "// ＣＨＡＲＧＩＮＧ ＡＬＡＲＭ ＳＹＳＴＥＭ //"
 
-    left_footer = "VERSION : 3.0"
+    left_footer = "VERSION : 1.0.0"
     right_footer = "BY : YSNZ"
 
     CYAN = "\033[38;2;0;215;255m"
