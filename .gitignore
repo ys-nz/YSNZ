@@ -1,0 +1,18 @@
+# Runtime and session data
+runtime/
+logs/
+*.pid
+stop.flag
+alarm.active
+session.lock
+
+# Backups
+*.bak
+*.backup
+*.bak-v2
+*.bak-v2-pre-v3
+*.step1.bak
+
+# Python
+__pycache__/
+*.pyc
