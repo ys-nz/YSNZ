@@ -33,7 +33,7 @@ Inside Termux, run:
 
 Clone the repository:
 
-    git clone REPOSITORY_URL ~/YSNZ
+    git clone https://github.com/ys-nz/YSNZ.git ~/YSNZ
 
 Run YSNZ:
 
