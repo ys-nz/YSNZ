@@ -62,6 +62,19 @@ Version 1.0.0
 
 Initial public release. Testing across different Android devices is still ongoing. Behavior may vary depending on Android version, battery management settings, and Termux configuration.
 
+### Troubleshooting: "Unable to launch YSNZ session"
+
+`charging.py` starts its worker in a new Termux session. If that fails,
+allow Termux to run commands from intents, then reload the settings:
+
+```
+mkdir -p ~/.termux
+echo "allow-external-apps=true" >> ~/.termux/termux.properties
+termux-reload-settings
+```
+
+If it still fails, fully close and reopen Termux.
+
 ## Disclaimer
 
 This project is provided as-is. Users should test its functionality on their own devices. Android background restrictions may affect operation.
