@@ -21,15 +21,15 @@ LOG_GREY = "\033[38;2;115;127;140m"
 LOG_RESET = "\033[0m"
 
 # ==========================================
-# YSNZ ANTI-THEFT CHARGING v3.0
+# YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
+VERSION = "1.0.0"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
 ALARM_GAP = 1
 CHECK_INTERVAL = 3
-MEDIA_MAX_VOLUME = 150
 
 volume_guard_enabled = threading.Event()
 volume_guard_stop = threading.Event()
@@ -105,68 +105,11 @@ def acquire_session_lock():
         session_lock_handle = None
         return False
 
-def print_banner(operation_mode):
-
-    width = shutil.get_terminal_size((80, 24)).columns
-    width = max(30, width)
-
-    if operation_mode == "ANTI_THEFT":
-        title = "// ＡＮＴＩ－ＴＨＥＦＴ ＳＹＳＴＥＭ //"
-    else:
-        title = "// ＣＨＡＲＧＩＮＧ ＡＬＡＲＭ ＳＹＳＴＥＭ //"
-
-    left_footer = "VERSION : 1.0.0"
-    right_footer = "BY : YSNZ"
-
-    CYAN = "\033[38;2;0;215;255m"
-    WHITE = "\033[38;2;230;237;243m"
-    GREY = "\033[38;2;115;127;140m"
-    BOLD = "\033[1m"
-    RESET = "\033[0m"
-
-    inner_width = width - 2
-
-    def display_width(value):
-        return sum(
-            2 if ord(char) > 127 else 1
-            for char in value
-        )
-
-    title_width = display_width(title)
-
-    left_padding = max(0, (inner_width - title_width) // 2)
-    right_padding = max(0, inner_width - title_width - left_padding)
-
-    title_line = (
-        " " * left_padding
-        + title
-        + " " * right_padding
-    )
-
-    footer_gap = max(
-        1,
-        inner_width - display_width(left_footer) - display_width(right_footer)
-    )
-
-    footer_line = left_footer + (" " * footer_gap) + right_footer
-    empty_line = " " * inner_width
-
-    top = "┌" + "─" * inner_width + "┐"
-    bottom = "└" + "─" * inner_width + "┘"
-
-    print()
-    print(CYAN + top + RESET)
-    print(CYAN + "│" + empty_line + "│" + RESET)
-    print(CYAN + "│" + WHITE + BOLD + title_line + RESET + CYAN + "│" + RESET)
-    print(CYAN + "│" + empty_line + "│" + RESET)
-    print(CYAN + "│" + GREY + footer_line + RESET + CYAN + "│" + RESET)
-    print(CYAN + bottom + RESET)
-    print()
-
 def get_battery():
     result = subprocess.check_output(
         ["termux-battery-status"],
-        text=True
+        text=True,
+        timeout=5
     )
     return json.loads(result)
 
@@ -225,8 +168,9 @@ def finish_charging_session(session, data, end_reason):
         "Cycle Delta",
         "Start Temperature",
         "End Temperature",
-        "End Reason"
-    ]
+        "End Reason",
+        "Volume Restore Count"
+   ]
 
     row = {
         "Session ID": session["start_time"],
@@ -241,13 +185,15 @@ def finish_charging_session(session, data, end_reason):
         "Cycle Delta": cycle_delta,
         "Start Temperature": session["start_temperature"],
         "End Temperature": data.get("temperature", "N/A"),
-        "End Reason": end_reason
-    }
+        "End Reason": end_reason,
+        "Volume Restore Count" : 0
+}
 
     # CSV BACKUP
 
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        ensure_history_schema(columns)
 
         file_exists = (
             HISTORY_FILE.exists()
@@ -278,6 +224,92 @@ def finish_charging_session(session, data, end_reason):
 
     return row
 
+def ensure_history_schema(columns):
+
+    if not HISTORY_FILE.exists() or HISTORY_FILE.stat().st_size == 0:
+        return
+
+    with HISTORY_FILE.open(
+        "r",
+        newline="",
+        encoding="utf-8"
+    ) as file:
+
+        reader = csv.DictReader(file)
+        old_columns = reader.fieldnames or []
+
+        if old_columns == columns:
+            return
+
+        old_rows = list(reader)
+
+    backup_file = HISTORY_FILE.with_suffix(".csv.bak")
+    shutil.copy2(HISTORY_FILE, backup_file)
+
+    with HISTORY_FILE.open(
+        "w",
+        newline="",
+        encoding="utf-8"
+    ) as file:
+
+        writer = csv.DictWriter(
+            file,
+            fieldnames=columns
+        )
+
+        writer.writeheader()
+
+        for old_row in old_rows:
+
+            new_row = {
+                column: old_row.get(column, "")
+                for column in columns
+            }
+
+            if not old_row.get("Volume Restore Count"):
+                new_row["Volume Restore Count"] = 0
+
+            writer.writerow(new_row)
+
+
+def update_history_restore_count(session_id, restore_count):
+
+    if not HISTORY_FILE.exists():
+        return
+
+    with HISTORY_FILE.open(
+        "r",
+        newline="",
+        encoding="utf-8"
+    ) as file:
+
+        reader = csv.DictReader(file)
+        columns = reader.fieldnames or []
+        rows = list(reader)
+
+    if "Volume Restore Count" not in columns:
+        return
+
+    for row in rows:
+
+        if row.get("Session ID") == session_id:
+            row["Volume Restore Count"] = restore_count
+            break
+
+    with HISTORY_FILE.open(
+        "w",
+        newline="",
+        encoding="utf-8"
+    ) as file:
+
+        writer = csv.DictWriter(
+            file,
+            fieldnames=columns
+        )
+
+        writer.writeheader()
+        writer.writerows(rows)
+
 def format_duration(seconds):
 
     seconds = int(seconds)
@@ -307,7 +339,7 @@ def format_worker_report(
     lines = [
         "",
         "========================================",
-        "              YSNZ REPORT",
+        "              CHARGING REPORT",
         "========================================",
         "",
         "",
@@ -325,19 +357,20 @@ def format_worker_report(
         lines.extend([
             "",
             f"[ SESSION {index} ]",
-            f"Start Time : {datetime.fromisoformat(session.get('Start Time', 'N/A')).strftime('%d-%m-%Y %H:%M:%S') if session.get('Start Time', 'N/A') != 'N/A' else 'N/A'}",
-            f"End Time   : {datetime.fromisoformat(session.get('End Time', 'N/A')).strftime('%d-%m-%Y %H:%M:%S') if session.get('End Time', 'N/A') != 'N/A' else 'N/A'}",
-            f"Duration   : {format_duration(session.get('Duration Seconds', 0))}",
-            f"Battery    : {session.get('Start Battery', 'N/A')}% -> {session.get('End Battery', 'N/A')}%",
-            f"Cycle      : {session.get('Cycle Start', 'N/A')} -> {session.get('Cycle End', 'N/A')}",
-            f"Cycle Delta: {session.get('Cycle Delta', 'N/A')}",
-            f"Temperature: {session.get('Start Temperature', 'N/A')} -> {session.get('End Temperature', 'N/A')}",
-            f"End Reason : {session.get('End Reason', 'N/A')}",
+            "",
+            f"Start Time     : {datetime.fromisoformat(session.get('Start Time', 'N/A')).strftime('%d-%m-%Y %H:%M:%S') if session.get('Start Time', 'N/A') != 'N/A' else 'N/A'}",
+            f"End Time       : {datetime.fromisoformat(session.get('End Time', 'N/A')).strftime('%d-%m-%Y %H:%M:%S') if session.get('End Time', 'N/A') != 'N/A' else 'N/A'}",
+            f"Duration       : {format_duration(session.get('Duration Seconds', 0))}",
+            f"Battery        : {session.get('Start Battery', 'N/A')}% -> {session.get('End Battery', 'N/A')}%",
+            f"Cycle          : {session.get('Cycle Start', 'N/A')} -> {session.get('Cycle End', 'N/A')}",
+            f"Cycle Delta    : {session.get('Cycle Delta', 'N/A')}",
+            f"Temperature    : {session.get('Start Temperature', 'N/A')} -> {session.get('End Temperature', 'N/A')}",
+            f"End Reason     : {session.get('End Reason', 'N/A')}",
         ])
 
         if operation_mode == "ANTI_THEFT":
             lines.append(
-                f"Volume Restores   : {session.get('Volume Restore Count', 0)}"
+                f"Volume Restores: {session.get('Volume Restore Count', 0)}"
             )
 
     lines.extend([
@@ -364,7 +397,7 @@ def save_worker_report(report, operation_mode):
     report_dir.mkdir(parents=True, exist_ok=True)
 
     filename = datetime.now().strftime(
-        "%H-%M -- %d-%m-%Y.txt"
+        "%H-%M-%S -- %d-%m-%Y.txt"
     )
 
     report_path = report_dir / filename
@@ -376,43 +409,256 @@ def save_worker_report(report, operation_mode):
 
     return report_path
 
-def print_system_status(state, connected, percentage, temperature):
+# ==========================================
+# FIXED STATUS HEADER
+# ==========================================
 
-    charger_status = "CONNECTED" if connected else "DISCONNECTED"
+HEADER_MIN_WIDTH = 36
 
-    battery_status = (
-        f"{percentage}%"
-        if percentage is not None else "--"
-    )
+last_status = {}
+alarm_started_at = None
+script_started_at = time.monotonic()
+header_active = False
 
-    temp_status = (
-        f"{temperature:.1f}°C"
-        if temperature is not None else "--"
-    )
 
-    print()
-    print("[ SYSTEM STATUS ]")
-    print()
+def format_clock(seconds):
+
+    seconds = int(seconds)
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def get_stop_command():
+
+    script = str(Path(__file__).resolve())
+    home = str(Path.home())
+
+    if script.startswith(home):
+        script = "~" + script[len(home):]
+
+    return f"python {script} stop"
+
+
+def progress_bar(percentage, width=14):
+
+    if percentage is None:
+        return "░" * width
+
+    percentage = max(0, min(100, percentage))
+    filled = round(width * percentage / 100)
+
+    return "█" * filled + "░" * (width - filled)
+
+# ==========================================
+# BATTERY ETA (CHARGING ALARM)
+# ==========================================
+
+battery_samples = []
+ETA_WINDOW_SECONDS = 600
+
+
+def record_battery_sample(percentage):
+
+    if percentage is None:
+        return
+
+    now = time.monotonic()
+
+    if battery_samples and battery_samples[-1][1] == percentage:
+        return
+
+    battery_samples.append((now, percentage))
+
+    cutoff = now - ETA_WINDOW_SECONDS
+
+    while battery_samples and battery_samples[0][0] < cutoff:
+        battery_samples.pop(0)
+
+
+def estimate_remaining_seconds(target, percentage):
+
+    if percentage is None or percentage >= target:
+        return None
+
+    if len(battery_samples) < 2:
+        return None
+
+    first_time, first_pct = battery_samples[0]
+    last_time, last_pct = battery_samples[-1]
+
+    gained = last_pct - first_pct
+
+    if gained <= 0:
+        return None
+
+    seconds_per_percent = (last_time - first_time) / gained
+
+    return seconds_per_percent * (target - percentage)
+
+
+def format_eta(seconds):
+
+    if seconds is None:
+        return "--"
+
+    minutes = max(1, round(seconds / 60))
+
+    return f"~{minutes} min"
+
+def build_header_rows():
+
+    state = last_status.get("state", "IDLE")
+    connected = last_status.get("connected")
+    percentage = last_status.get("percentage")
+    temperature = last_status.get("temperature")
+
+    battery_text = f"{percentage}%" if percentage is not None else "--"
+    temp_text = f"{temperature:.1f}°C" if temperature is not None else "--"
+    charger_text = "Connected" if connected else "Disconnected"
+
+    rows = []
 
     if OPERATION_MODE == "ANTI_THEFT":
-        print(f" ├─ State                : {state}")
 
-    print(f" ├─ Charger              : {charger_status}")
-    print(f" ├─ Battery              : {battery_status}")
+        if alarm_started_at is not None:
+            elapsed = format_clock(time.monotonic() - alarm_started_at)
+            rows.append((f"State    ● ALARM  {elapsed}", LOG_RED))
+
+        elif state == "IDLE":
+            rows.append(("State    ● IDLE", LOG_GREY))
+
+        else:
+            rows.append((f"State    ● {state.replace('_', ' ')}", LOG_GREEN))
+
+    rows.append((f"Charger  ● {charger_text}", None))
+    rows.append((f"Battery  {progress_bar(percentage)}  {battery_text}", None))
 
     if OPERATION_MODE == "ANTI_THEFT":
-        print(f" ├─ Temp                 : {temp_status}")
 
         with volume_restore_lock:
             restore_count = volume_restore_count
 
-        print(f" └─ Volume Restore Count : {restore_count}")
+        rows.append((f"Temp     {temp_text}   Restore {restore_count}x", None))
 
     else:
-        print(f" └─ Temp                 : {temp_status}")
+        eta = estimate_remaining_seconds(TARGET_PERCENT, last_status.get("percentage"))
+        rows.append((f"Target   {TARGET_PERCENT}%   ETA {format_eta(eta)}", None))
+        rows.append((f"Temp     {temp_text}", None))
 
-    print("--------------------------------------")
-    print()
+    uptime = format_clock(time.monotonic() - script_started_at)
+
+    rows.append((f"Uptime   {uptime}", None))
+    rows.append((f"Stop     {get_stop_command()}", None))
+
+    return rows
+
+
+def draw_header():
+
+    global header_active
+
+    columns, total_rows = shutil.get_terminal_size((40, 24))
+
+    rows = build_header_rows()
+
+    inner = max(20, columns - 3)
+
+    if OPERATION_MODE == "ANTI_THEFT":
+        name = "// ANTI-THEFT SYSTEM //"
+    else:
+        name = "// CHARGING ALARM SYSTEM //"
+
+    version = f"v{VERSION}"
+
+    def boxed(text, color=None):
+
+        body = (" " + text)[:inner].ljust(inner)
+
+        if color:
+            body = color + body + LOG_RESET
+
+        return LOG_CYAN + "│" + LOG_RESET + body + LOG_CYAN + "│" + LOG_RESET
+
+    title_gap = max(1, inner - 2 - len(name) - len(version))
+    title_text = name + " " * title_gap + version
+
+    footer_left = f"VERSION : {VERSION}"
+    footer_right = "BY : YSNZ"
+    footer_gap = max(1, inner - 2 - len(footer_left) - len(footer_right))
+    footer_text = footer_left + " " * footer_gap + footer_right
+
+    top = LOG_CYAN + "┌" + "─" * inner + "┐" + LOG_RESET
+    sep = LOG_CYAN + "├" + "─" * inner + "┤" + LOG_RESET
+    bottom = LOG_CYAN + "└" + "─" * inner + "┘" + LOG_RESET
+
+    lines = [top, boxed(title_text), sep]
+
+    for text, color in rows:
+        lines.append(boxed(text, color))
+
+    lines.append(sep)
+    lines.append(boxed(footer_text, LOG_GREY))
+    lines.append(bottom)
+
+    if total_rows < len(lines) + 3:
+
+        sys.stdout.write("\0337\033[r\0338")
+        sys.stdout.flush()
+
+        return 0
+
+    output = ["\0337", f"\033[{len(lines) + 1};{total_rows}r"]
+
+    for number, line in enumerate(lines, 1):
+        output.append(f"\033[{number};1H{line}\033[K")
+
+    output.append("\0338")
+
+    sys.stdout.write("".join(output))
+    sys.stdout.flush()
+
+    header_active = True
+
+    return len(lines)
+
+def setup_header():
+
+    height = draw_header()
+
+    if height:
+        sys.stdout.write(f"\033[{height + 1};1H")
+        sys.stdout.flush()
+
+    atexit.register(reset_screen)
+
+
+def reset_screen():
+
+    global header_active
+
+    if not header_active:
+        return
+
+    header_active = False
+
+    total_rows = shutil.get_terminal_size((38, 24)).lines
+
+    sys.stdout.write(f"\033[r\033[{total_rows};1H\n")
+    sys.stdout.flush()
+
+
+def print_system_status(state, connected, percentage, temperature):
+
+    last_status.update(
+        state=state,
+        connected=connected,
+        percentage=percentage,
+        temperature=temperature
+    )
+
+    draw_header()
 
 
 def waiting_animation():
@@ -518,7 +764,8 @@ def volume_guard_worker():
             try:
                 result = subprocess.check_output(
                     ["termux-volume"],
-                    text=True
+                    text=True,
+                    timeout=3
                 )
 
                 streams = json.loads(result)
@@ -540,7 +787,8 @@ def volume_guard_worker():
                             str(maximum)
                         ],
                         stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL
+                        stderr=subprocess.DEVNULL,
+                        timeout=3
                     )
 
                     if restore_result.returncode == 0:
@@ -636,6 +884,7 @@ def alarm_loop():
 
             subprocess.run(
                 ["termux-media-player", "play", str(ALARM_FILE)],
+                stdout=subprocess.DEVNULL,
                 check=True
             )
 
@@ -670,6 +919,7 @@ def target_alarm_loop():
     try:
         subprocess.run(
             ["termux-media-player", "play", str(ALARM_FILE)],
+            stdout=subprocess.DEVNULL,
             check=True
         )
 
@@ -683,6 +933,73 @@ def target_alarm_loop():
     finally:
         stop_player()
         ACTIVE_FILE.unlink(missing_ok=True)
+
+
+def draw_mode_box():
+
+    columns, _ = shutil.get_terminal_size((40, 24))
+
+    inner = max(20, columns - 3)
+    content = inner - 2
+
+    title = "// YSNZ ANTI-THEFT //"
+    version = f"v{VERSION}"
+
+    if len(title) + len(version) + 1 > content:
+        title = "// YSNZ //"
+
+    footer_left = f"VERSION : {VERSION}"
+    footer_right = "BY : YSNZ"
+
+    def line(text="", color=None):
+        text = text[:content].ljust(content)
+
+        if color:
+            text = color + text + LOG_RESET
+
+        return LOG_CYAN + "│" + LOG_RESET + " " + text + " " + LOG_CYAN + "│" + LOG_RESET
+
+    def split_row(left, right):
+        gap = max(1, content - len(left) - len(right))
+        return left + " " * gap + right
+
+    top = LOG_CYAN + "┌" + "─" * inner + "┐" + LOG_RESET
+    sep = LOG_CYAN + "├" + "─" * inner + "┤" + LOG_RESET
+    bottom = LOG_CYAN + "└" + "─" * inner + "┘" + LOG_RESET
+
+    print()
+    print(top)
+    print(line(split_row(title, version), LOG_CYAN))
+    print(sep)
+    print(line("SELECT OPERATION MODE"))
+    print(line())
+    print(line("[1]  Anti-Theft Mode"))
+    print(line("     alarm saat charger dicabut"))
+    print(line())
+    print(line("[2]  Charging Alarm Mode"))
+    print(line("     alarm saat target tercapai"))
+    print(line())
+    print(sep)
+    print(line(split_row(footer_left, footer_right), LOG_CYAN))
+    print(bottom)
+    print()
+
+
+def choose_operation_mode():
+
+    draw_mode_box()
+
+    while True:
+
+        mode_input = input("Select mode (1-2): ").strip()
+
+        if mode_input == "1":
+            return "ANTI_THEFT"
+
+        if mode_input == "2":
+            return "CHARGING_ALARM"
+
+        print(f"{LOG_RED}Invalid selection! Enter 1 or 2.{LOG_RESET}")
 
 def main():
 
@@ -701,28 +1018,7 @@ def main():
     atexit.register(release_session_lock)
     atexit.register(release_wake_lock)
 
-    print("\033[38;2;0;215;255m")
-    print("YSNZ BATTERY CONFIGURATION")
-    print(LOG_RESET)
-
-    print("\nSELECT OPERATION MODE :")
-    print()
-    print("[1] Anti-Theft Mode")
-    print("[2] Charging Alarm Mode")
-    print()
-
-    while True:
-        mode_input = input("Select mode (1-2): ").strip()
-
-        if mode_input == "1":
-            OPERATION_MODE = "ANTI_THEFT"
-            break
-
-        elif mode_input == "2":
-            OPERATION_MODE = "CHARGING_ALARM"
-            break
-
-        print("Invalid selection! Enter 1 or 2.")
+    OPERATION_MODE = choose_operation_mode()
 
     if OPERATION_MODE == "CHARGING_ALARM":
 
@@ -759,7 +1055,7 @@ def main():
             break
 
     print("\033[3J\033[2J\033[H", end="", flush=True)
-
+    setup_header()
     worker_start_time = datetime.now().astimezone()
     worker_start_monotonic = time.monotonic()
 
@@ -779,17 +1075,16 @@ def main():
 
         volume_thread.start()
 
-    print_banner(OPERATION_MODE)
-
     print("[ CONFIGURATION ]")
     print()
 
     if OPERATION_MODE == "CHARGING_ALARM":
         print(f" Target       : {TARGET_PERCENT}%")
-
-    print(f" Alarm        : {ALARM_DURATION} SEC")
-    print(f" Repeat       : {'ON' if OPERATION_MODE == 'ANTI_THEFT' else 'OFF'}")
-    print(" TTS          : OFF")
+        print(f" Alarm        : {TARGET_ALARM_DURATION} SEC")
+        print(" Repeat       : OFF")
+    else:
+        print(f" Alarm        : {ALARM_DURATION} SEC")
+        print(" Repeat       : ON")
     print("--------------------------------------")
 
     state = "IDLE"
@@ -838,6 +1133,8 @@ def main():
         )
 
     shutdown_reason = "Unknown."
+    MAX_BATTERY_FAILURES = 3
+    battery_failures = 0
 
     while True:
 
@@ -851,7 +1148,9 @@ def main():
             data = get_battery()
             plugged = data["plugged"]
             percentage = data["percentage"]
+            record_battery_sample(percentage)
             temperature = float(data["temperature"])
+            battery_failures = 0
 
             connected = plugged != "UNPLUGGED"
 
@@ -1108,6 +1407,7 @@ def main():
                     temperature
                 )
 
+            print_system_status(state, connected, percentage, temperature)
             time.sleep(CHECK_INTERVAL)
 
         except KeyboardInterrupt:
@@ -1118,6 +1418,34 @@ def main():
         except Exception as error:
 
             print(f"\n{LOG_RED}{get_time()} | ERROR: {error}{LOG_RESET}")
+
+            battery_failures += 1
+
+            if (
+                battery_failures >= MAX_BATTERY_FAILURES
+                and OPERATION_MODE == "ANTI_THEFT"
+                and state == "ARMED"
+            ):
+
+                print(
+                    f"\n{LOG_RED}{get_time()} | "
+                    f"BATTERY MONITORING LOST!{LOG_RESET}"
+                )
+
+                volume_guard_enabled.set()
+
+                try:
+                    alarm_loop()
+
+                except Exception as alarm_error:
+                    print(
+                        f"{LOG_RED}{get_time()} | "
+                        f"ALARM ERROR: {alarm_error}{LOG_RESET}"
+                    )
+
+                finally:
+                    volume_guard_enabled.clear()
+
             time.sleep(CHECK_INTERVAL)
 
     # ==================================
@@ -1160,11 +1488,13 @@ def main():
         shutdown_reason
     )
 
-    print()
-    print(report)
-    print()
+    if worker_history:
 
-    while True:
+        print()
+        print(report)
+        print()
+
+    while worker_history:
 
         try:
             save_choice = input("Save report to TXT? [y/n]: ").strip().lower()
