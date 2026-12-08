@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -1281,7 +1281,6 @@ def main():
                         volume_restore_count = 0
 
                     last_displayed_restore_count = 0
-                    volume_guard_enabled.set()
 
                     print()
 
@@ -1391,6 +1390,7 @@ def main():
 
             if state == "ALARM":
 
+                volume_guard_enabled.set()
                 alarm_loop()
                 volume_guard_enabled.clear()
 
