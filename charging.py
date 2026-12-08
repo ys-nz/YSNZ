@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -1424,7 +1424,6 @@ def main():
             if (
                 battery_failures >= MAX_BATTERY_FAILURES
                 and OPERATION_MODE == "ANTI_THEFT"
-                and state == "ARMED"
             ):
 
                 print(
