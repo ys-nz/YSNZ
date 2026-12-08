@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
