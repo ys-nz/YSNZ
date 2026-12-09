@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -1122,6 +1122,8 @@ def main():
                 OPERATION_MODE
             )
             state = "ARMED"
+            print("\033[3J\033[2J\033[H", end="", flush=True)
+            setup_header()
 
         print()
 
