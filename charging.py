@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -34,6 +34,7 @@ CHECK_INTERVAL = 3
 volume_guard_enabled = threading.Event()
 volume_guard_stop = threading.Event()
 waiting_animation_stop = threading.Event()
+waiting_dots = 1
 waiting_animation_thread = None
 volume_restore_count = 0
 volume_restore_lock = threading.Lock()
@@ -124,6 +125,9 @@ def get_cycle_count(data):
 
 
 def start_charging_session(data, mode):
+
+    global uptime_started_at
+    uptime_started_at = time.monotonic()
 
     now = datetime.now().astimezone()
 
@@ -418,7 +422,9 @@ HEADER_MIN_WIDTH = 36
 last_status = {}
 alarm_started_at = None
 script_started_at = time.monotonic()
+uptime_started_at = None
 header_active = False
+header_frozen = False
 
 
 def format_clock(seconds):
@@ -516,7 +522,12 @@ def build_header_rows():
 
     battery_text = f"{percentage}%" if percentage is not None else "--"
     temp_text = f"{temperature:.1f}°C" if temperature is not None else "--"
-    charger_text = "Connected" if connected else "Disconnected"
+    if connected:
+        charger_text = "Connected"
+    elif waiting_animation_thread is not None:
+        charger_text = "Waiting for charger" + "." * waiting_dots
+    else:
+        charger_text = "Disconnected"
 
     rows = []
 
@@ -547,7 +558,10 @@ def build_header_rows():
         rows.append((f"Target   {TARGET_PERCENT}%   ETA {format_eta(eta)}", None))
         rows.append((f"Temp     {temp_text}", None))
 
-    uptime = format_clock(time.monotonic() - script_started_at)
+    if uptime_started_at is None or (OPERATION_MODE == "CHARGING_ALARM" and not connected):
+        uptime = "--:--:--"
+    else:
+        uptime = format_clock(time.monotonic() - uptime_started_at)
 
     rows.append((f"Uptime   {uptime}", None))
     rows.append((f"Stop     {get_stop_command()}", None))
@@ -558,6 +572,9 @@ def build_header_rows():
 def draw_header():
 
     global header_active
+
+    if header_frozen:
+        return 0
 
     columns, total_rows = shutil.get_terminal_size((40, 24))
 
@@ -630,7 +647,6 @@ def setup_header():
     if height:
         sys.stdout.write(f"\033[{height + 1};1H")
         sys.stdout.flush()
-
     atexit.register(reset_screen)
 
 
@@ -660,30 +676,22 @@ def print_system_status(state, connected, percentage, temperature):
 
     draw_header()
 
-
 def waiting_animation():
 
-    print()
+    global waiting_dots
 
-    dots = 1
+    waiting_dots = 1
 
     while not waiting_animation_stop.is_set():
 
-        print(
-            f"\rWaiting for charger{'.' * dots}\033[K",
-            end="",
-            flush=True
-        )
+        draw_header()
 
-        dots += 1
+        waiting_dots += 1
 
-        if dots > 5:
-            dots = 1
+        if waiting_dots > 5:
+            waiting_dots = 1
 
         waiting_animation_stop.wait(0.8)
-
-    print("\r" + " " * 40 + "\r", end="", flush=True)
-
 
 def start_waiting_animation():
 
@@ -872,8 +880,12 @@ def stop_command():
 
 def alarm_loop():
 
+    global alarm_started_at
     print(f"\n{LOG_RED}{get_time()} | THEFT ALARM ACTIVATED!{LOG_RESET}")
     ACTIVE_FILE.touch()
+    alarm_started_at = time.monotonic()
+    last_status["connected"] = False
+    draw_header()
 
     try:
         while True:
@@ -894,6 +906,7 @@ def alarm_loop():
                     break
 
                 time.sleep(1)
+                draw_header()
 
             if STOP_FILE.exists():
                 break
@@ -901,6 +914,7 @@ def alarm_loop():
             time.sleep(ALARM_GAP)
 
     finally:
+        alarm_started_at = None
         stop_player()
         ACTIVE_FILE.unlink(missing_ok=True)
 
@@ -1107,6 +1121,7 @@ def main():
                 initial_data,
                 OPERATION_MODE
             )
+            state = "ARMED"
 
         print()
 
@@ -1183,7 +1198,9 @@ def main():
 
                         active_session = None
 
-                    print("\033[9A\033[J", end="")
+                    if connected:
+                        print("\033[3J\033[2J\033[H", end="", flush=True)
+                        setup_header()
 
                     if connected:
                         print(
@@ -1253,6 +1270,7 @@ def main():
                         temperature
                     )
 
+                print_system_status(state, connected, percentage, temperature)
                 time.sleep(CHECK_INTERVAL)
                 continue
 
@@ -1266,7 +1284,8 @@ def main():
                 if connected:
 
                     stop_waiting_animation()
-                    print("\033[9A\033[J", end="")
+                    print("\033[3J\033[2J\033[H", end="", flush=True)
+                    setup_header()
                     state = "ARMED"
 
                     active_session = start_charging_session(
@@ -1356,6 +1375,7 @@ def main():
                         worker_history.append(session_record)
 
                     active_session = None
+                    uptime_started_at = None
 
                     print(
                         f"{LOG_YELLOW}{get_time()} | CHARGER DISCONNECTED!{LOG_RESET}"
@@ -1450,6 +1470,8 @@ def main():
     # ==================================
     # WORKER FINALIZATION
     # ==================================
+    header_frozen = True
+    volume_guard_enabled.clear()
 
     if active_session is not None:
 
@@ -1488,6 +1510,7 @@ def main():
     )
 
     if worker_history:
+        print("\033[r\033[2J\033[H", end="", flush=True)
 
         print()
         print(report)
