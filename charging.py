@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -414,6 +414,133 @@ def save_worker_report(report, operation_mode):
     return report_path
 
 # ==========================================
+# LOG HELPERS
+# ==========================================
+
+TEMP_WARN_C = 40.0
+TEMP_ALERT_C = 45.0
+waiting_announced = False
+
+
+def temp_color(temperature):
+
+    if temperature >= TEMP_ALERT_C:
+        return LOG_RED
+
+    if temperature >= TEMP_WARN_C:
+        return LOG_YELLOW
+
+    return LOG_GREEN
+
+
+def log_event(color, message):
+
+    print(f"{color}{get_time()} | {message}{LOG_RESET}", flush=True)
+
+
+def log_battery(percentage, temperature, previous_percentage, eta_text=None):
+
+    if previous_percentage is None:
+        battery_color = ""
+    elif percentage > previous_percentage:
+        battery_color = LOG_GREEN
+    elif percentage < previous_percentage:
+        battery_color = LOG_YELLOW
+    else:
+        battery_color = ""
+
+    line = (
+        f"{LOG_TIME}{get_time()}{LOG_RESET} | "
+        f"{battery_color}BATTERY {percentage}%{LOG_RESET} | "
+        f"{temp_color(temperature)}TEMP {temperature:.1f}°C{LOG_RESET}"
+    )
+
+    if eta_text:
+        line += f" | {eta_text}"
+
+    print(line, flush=True)
+
+
+def log_session_started(number):
+
+    global waiting_announced
+
+    waiting_announced = False
+
+    log_event(LOG_CYAN, f"CHARGER CONNECTED | SESSION {number} STARTED")
+
+
+def log_session_ended(number, record):
+
+    if record is None:
+        duration = "--"
+    else:
+        duration = format_duration(record.get("Duration Seconds", 0))
+
+    log_event(
+        LOG_YELLOW,
+        f"CHARGER DISCONNECTED | SESSION {number} ENDED ({duration})"
+    )
+
+
+def print_info_box():
+
+    columns = shutil.get_terminal_size((44, 24)).columns
+
+    inner = max(30, columns - 3)
+
+    if OPERATION_MODE == "ANTI_THEFT":
+
+        title = "// ANTI-THEFT SYSTEM //"
+
+        rows = [
+            f"Alarm    {ALARM_DURATION} SEC        Repeat  ON",
+        ]
+
+    else:
+
+        title = "// CHARGING ALARM SYSTEM //"
+
+        rows = [
+            f"Target   {TARGET_PERCENT}%",
+            f"Alarm    {TARGET_ALARM_DURATION} SEC        Repeat  OFF",
+        ]
+
+    rows.append(f"Stop     {get_stop_command()}")
+
+    def row(text="", color=None):
+
+        body = (" " + text)[:inner].ljust(inner)
+
+        if color:
+            body = color + body + LOG_RESET
+
+        return LOG_CYAN + "│" + LOG_RESET + body + LOG_CYAN + "│" + LOG_RESET
+
+    def split_row(left, right):
+
+        gap = max(1, inner - 2 - len(left) - len(right))
+
+        return left + " " * gap + right
+
+    top = LOG_CYAN + "┌" + "─" * inner + "┐" + LOG_RESET
+    sep = LOG_CYAN + "├" + "─" * inner + "┤" + LOG_RESET
+    bottom = LOG_CYAN + "└" + "─" * inner + "┘" + LOG_RESET
+
+    print(top)
+    print(row(split_row(title, f"v{VERSION}")))
+    print(sep)
+
+    for text in rows:
+        print(row(text))
+
+    print(sep)
+    print(row(split_row(f"VERSION : {VERSION}", "BY : YSNZ"), LOG_GREY))
+    print(bottom)
+    print()
+
+
+# ==========================================
 # FIXED STATUS HEADER
 # ==========================================
 
@@ -570,6 +697,7 @@ def build_header_rows():
 
 
 def draw_header():
+    return 0  # header dimatikan sementara
 
     global header_active
 
@@ -684,7 +812,11 @@ def waiting_animation():
 
     while not waiting_animation_stop.is_set():
 
-        draw_header()
+        print(
+            f"\r{LOG_GREY}Waiting for charger{'.' * waiting_dots}{LOG_RESET}\033[K",
+            end="",
+            flush=True
+        )
 
         waiting_dots += 1
 
@@ -693,11 +825,17 @@ def waiting_animation():
 
         waiting_animation_stop.wait(0.8)
 
+    print("\r\033[K", end="", flush=True)
+
 def start_waiting_animation():
 
-    global waiting_animation_thread
+    global waiting_animation_thread, waiting_announced
 
     if waiting_animation_thread is None:
+
+        if not waiting_announced:
+            log_event(LOG_GREY, "WAITING FOR CHARGER")
+            waiting_announced = True
 
         waiting_animation_stop.clear()
 
@@ -1069,7 +1207,7 @@ def main():
             break
 
     print("\033[3J\033[2J\033[H", end="", flush=True)
-    setup_header()
+    print_info_box()
     worker_start_time = datetime.now().astimezone()
     worker_start_monotonic = time.monotonic()
 
@@ -1089,17 +1227,6 @@ def main():
 
         volume_thread.start()
 
-    print("[ CONFIGURATION ]")
-    print()
-
-    if OPERATION_MODE == "CHARGING_ALARM":
-        print(f" Target       : {TARGET_PERCENT}%")
-        print(f" Alarm        : {TARGET_ALARM_DURATION} SEC")
-        print(" Repeat       : OFF")
-    else:
-        print(f" Alarm        : {ALARM_DURATION} SEC")
-        print(" Repeat       : ON")
-    print("--------------------------------------")
 
     state = "IDLE"
     last_percentage = None
@@ -1122,32 +1249,7 @@ def main():
                 OPERATION_MODE
             )
             state = "ARMED"
-            print("\033[3J\033[2J\033[H", end="", flush=True)
-            setup_header()
-
-        print()
-
-        if initial_connected:
-            print(
-                f"{LOG_CYAN}{get_time()} | "
-                f"CHARGER CONNECTED{LOG_RESET}"
-            )
-
-        print_system_status(
-            state,
-            initial_connected,
-            initial_percentage,
-            initial_temperature
-        )
-
-    else:
-
-        print_system_status(
-            state,
-            False,
-            None,
-            None
-        )
+            log_session_started(len(worker_history) + 1)
 
     shutdown_reason = "Unknown."
     MAX_BATTERY_FAILURES = 3
@@ -1188,6 +1290,8 @@ def main():
                             OPERATION_MODE
                         )
 
+                        log_session_started(len(worker_history) + 1)
+
                     else:
                         session_record = finish_charging_session(
                             active_session,
@@ -1200,27 +1304,7 @@ def main():
 
                         active_session = None
 
-                    if connected:
-                        print("\033[3J\033[2J\033[H", end="", flush=True)
-                        setup_header()
-
-                    if connected:
-                        print(
-                            f"{LOG_CYAN}{get_time()} | "
-                            f"CHARGER CONNECTED{LOG_RESET}"
-                        )
-                    else:
-                        print(
-                            f"{LOG_YELLOW}{get_time()} | "
-                            f"CHARGER DISCONNECTED{LOG_RESET}"
-                        )
-
-                    print_system_status(
-                        state,
-                        connected,
-                        percentage,
-                        temperature
-                    )
+                        log_session_ended(len(worker_history), session_record)
 
                     last_connected = connected
 
@@ -1228,10 +1312,20 @@ def main():
 
                     stop_waiting_animation()
 
-                    print(
-                        f"{LOG_TIME}{get_time()}{LOG_RESET} | "
-                        f"BATTERY {percentage}%"
-                        f" | TEMP {temperature:.1f}°C"
+                    eta_text = None
+
+                    if connected:
+                        eta = estimate_remaining_seconds(
+                            TARGET_PERCENT,
+                            percentage
+                        )
+                        eta_text = f"ETA {format_eta(eta)}"
+
+                    log_battery(
+                        percentage,
+                        temperature,
+                        last_percentage,
+                        eta_text
                     )
 
                     last_percentage = percentage
@@ -1244,6 +1338,7 @@ def main():
                 if percentage >= TARGET_PERCENT and not target_alarm_triggered:
 
                     target_alarm_triggered = True
+                    stop_waiting_animation()
 
                     print(
                         f"{LOG_GREEN}{get_time()} | TARGET REACHED "
@@ -1265,14 +1360,6 @@ def main():
 
                     state = "TARGET_REACHED"
 
-                    print_system_status(
-                        state,
-                        connected,
-                        percentage,
-                        temperature
-                    )
-
-                print_system_status(state, connected, percentage, temperature)
                 time.sleep(CHECK_INTERVAL)
                 continue
 
@@ -1286,8 +1373,6 @@ def main():
                 if connected:
 
                     stop_waiting_animation()
-                    print("\033[3J\033[2J\033[H", end="", flush=True)
-                    setup_header()
                     state = "ARMED"
 
                     active_session = start_charging_session(
@@ -1305,17 +1390,7 @@ def main():
 
                     print()
 
-                    print_system_status(
-                        state,
-                        connected,
-                        percentage,
-                        temperature
-                    )
-
-                    print(
-                        f"{LOG_CYAN}{get_time()} | "
-                        f"CHARGER CONNECTED{LOG_RESET}"
-                    )
+                    log_session_started(len(worker_history) + 1)
                     print(
                         f"{LOG_CYAN}{get_time()} | "
                         f"PROTECTION ARMED{LOG_RESET}"
@@ -1332,10 +1407,10 @@ def main():
 
                 if percentage != last_percentage:
 
-                    print(
-                        f"{LOG_TIME}{get_time()}{LOG_RESET} | "
-                        f"BATTERY {percentage}%"
-                        f" | TEMP {temperature:.1f}°C"
+                    log_battery(
+                        percentage,
+                        temperature,
+                        last_percentage
                     )
 
                     last_percentage = percentage
@@ -1351,13 +1426,6 @@ def main():
                     print(
                         f"{LOG_GREEN}{get_time()} | "
                         f"PROTECTION REMAINS ACTIVE{LOG_RESET}"
-                    )
-
-                    print_system_status(
-                        state,
-                        connected,
-                        percentage,
-                        temperature
                     )
 
                 if not connected:
@@ -1379,17 +1447,8 @@ def main():
                     active_session = None
                     uptime_started_at = None
 
-                    print(
-                        f"{LOG_YELLOW}{get_time()} | CHARGER DISCONNECTED!{LOG_RESET}"
-                    )
+                    log_session_ended(len(worker_history), session_record)
                     state = "ALARM"
-
-                    print_system_status(
-                        state,
-                        connected,
-                        percentage,
-                        temperature
-                    )
 
             if state in ("ARMED", "TARGET_REACHED"):
 
@@ -1419,17 +1478,7 @@ def main():
                 state = "IDLE"
                 last_percentage = None
 
-                print()
-                print(f"{LOG_GREY}{get_time()} | SESSION ENDED.{LOG_RESET}")
 
-                print_system_status(
-                    state,
-                    connected,
-                    percentage,
-                    temperature
-                )
-
-            print_system_status(state, connected, percentage, temperature)
             time.sleep(CHECK_INTERVAL)
 
         except KeyboardInterrupt:
