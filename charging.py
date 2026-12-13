@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -659,8 +659,57 @@ def stop_waiting_animation():
         waiting_animation_thread = None
         waiting_animation_stop.clear()
 
+_saved_music_volume = None
+
+
+def remember_music_volume():
+
+    global _saved_music_volume
+
+    if _saved_music_volume is not None:
+        return
+
+    try:
+        result = subprocess.check_output(
+            ["termux-volume"],
+            text=True,
+            timeout=3
+        )
+
+        streams = json.loads(result)
+
+        music = next(
+            item for item in streams
+            if item["stream"] == "music"
+        )
+
+        _saved_music_volume = music["volume"]
+
+    except Exception:
+        pass
+
+
+def restore_original_volume():
+
+    global _saved_music_volume
+
+    if _saved_music_volume is None:
+        return
+
+    saved = _saved_music_volume
+    _saved_music_volume = None
+
+    subprocess.run(
+        ["termux-volume", "music", str(saved)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=3
+    )
+
+
 def restore_music_volume():
 
+    remember_music_volume()
     try:
         result = subprocess.check_output(
             ["termux-volume"],
@@ -1264,6 +1313,7 @@ def main():
 
             if state == "ALARM":
 
+                remember_music_volume()
                 volume_guard_enabled.set()
                 alarm_loop()
                 volume_guard_enabled.clear()
@@ -1295,6 +1345,7 @@ def main():
                     f"BATTERY MONITORING LOST!{LOG_RESET}"
                 )
 
+                remember_music_volume()
                 volume_guard_enabled.set()
 
                 try:
@@ -1358,6 +1409,8 @@ def main():
         print()
         print(report)
         print()
+    time.sleep(1)
+    restore_original_volume()
 
     while worker_history:
 
