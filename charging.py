@@ -24,7 +24,7 @@ LOG_RESET = "\033[0m"
 # YSNZ ANTI-THEFT CHARGING
 # ==========================================
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 TARGET_PERCENT = 100
 ALARM_DURATION = 30
 TARGET_ALARM_DURATION = 15
@@ -125,9 +125,6 @@ def get_cycle_count(data):
 
 
 def start_charging_session(data, mode):
-
-    global uptime_started_at
-    uptime_started_at = time.monotonic()
 
     now = datetime.now().astimezone()
 
@@ -540,29 +537,6 @@ def print_info_box():
     print()
 
 
-# ==========================================
-# FIXED STATUS HEADER
-# ==========================================
-
-HEADER_MIN_WIDTH = 36
-
-last_status = {}
-alarm_started_at = None
-script_started_at = time.monotonic()
-uptime_started_at = None
-header_active = False
-header_frozen = False
-
-
-def format_clock(seconds):
-
-    seconds = int(seconds)
-    hours, remainder = divmod(seconds, 3600)
-    minutes, seconds = divmod(remainder, 60)
-
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-
-
 def get_stop_command():
 
     script = str(Path(__file__).resolve())
@@ -573,16 +547,6 @@ def get_stop_command():
 
     return f"python {script} stop"
 
-
-def progress_bar(percentage, width=14):
-
-    if percentage is None:
-        return "░" * width
-
-    percentage = max(0, min(100, percentage))
-    filled = round(width * percentage / 100)
-
-    return "█" * filled + "░" * (width - filled)
 
 # ==========================================
 # BATTERY ETA (CHARGING ALARM)
@@ -639,170 +603,6 @@ def format_eta(seconds):
     minutes = max(1, round(seconds / 60))
 
     return f"~{minutes} min"
-
-def build_header_rows():
-
-    state = last_status.get("state", "IDLE")
-    connected = last_status.get("connected")
-    percentage = last_status.get("percentage")
-    temperature = last_status.get("temperature")
-
-    battery_text = f"{percentage}%" if percentage is not None else "--"
-    temp_text = f"{temperature:.1f}°C" if temperature is not None else "--"
-    if connected:
-        charger_text = "Connected"
-    elif waiting_animation_thread is not None:
-        charger_text = "Waiting for charger" + "." * waiting_dots
-    else:
-        charger_text = "Disconnected"
-
-    rows = []
-
-    if OPERATION_MODE == "ANTI_THEFT":
-
-        if alarm_started_at is not None:
-            elapsed = format_clock(time.monotonic() - alarm_started_at)
-            rows.append((f"State    ● ALARM  {elapsed}", LOG_RED))
-
-        elif state == "IDLE":
-            rows.append(("State    ● IDLE", LOG_GREY))
-
-        else:
-            rows.append((f"State    ● {state.replace('_', ' ')}", LOG_GREEN))
-
-    rows.append((f"Charger  ● {charger_text}", None))
-    rows.append((f"Battery  {progress_bar(percentage)}  {battery_text}", None))
-
-    if OPERATION_MODE == "ANTI_THEFT":
-
-        with volume_restore_lock:
-            restore_count = volume_restore_count
-
-        rows.append((f"Temp     {temp_text}   Restore {restore_count}x", None))
-
-    else:
-        eta = estimate_remaining_seconds(TARGET_PERCENT, last_status.get("percentage"))
-        rows.append((f"Target   {TARGET_PERCENT}%   ETA {format_eta(eta)}", None))
-        rows.append((f"Temp     {temp_text}", None))
-
-    if uptime_started_at is None or (OPERATION_MODE == "CHARGING_ALARM" and not connected):
-        uptime = "--:--:--"
-    else:
-        uptime = format_clock(time.monotonic() - uptime_started_at)
-
-    rows.append((f"Uptime   {uptime}", None))
-    rows.append((f"Stop     {get_stop_command()}", None))
-
-    return rows
-
-
-def draw_header():
-    return 0  # header dimatikan sementara
-
-    global header_active
-
-    if header_frozen:
-        return 0
-
-    columns, total_rows = shutil.get_terminal_size((40, 24))
-
-    rows = build_header_rows()
-
-    inner = max(20, columns - 3)
-
-    if OPERATION_MODE == "ANTI_THEFT":
-        name = "// ANTI-THEFT SYSTEM //"
-    else:
-        name = "// CHARGING ALARM SYSTEM //"
-
-    version = f"v{VERSION}"
-
-    def boxed(text, color=None):
-
-        body = (" " + text)[:inner].ljust(inner)
-
-        if color:
-            body = color + body + LOG_RESET
-
-        return LOG_CYAN + "│" + LOG_RESET + body + LOG_CYAN + "│" + LOG_RESET
-
-    title_gap = max(1, inner - 2 - len(name) - len(version))
-    title_text = name + " " * title_gap + version
-
-    footer_left = f"VERSION : {VERSION}"
-    footer_right = "BY : YSNZ"
-    footer_gap = max(1, inner - 2 - len(footer_left) - len(footer_right))
-    footer_text = footer_left + " " * footer_gap + footer_right
-
-    top = LOG_CYAN + "┌" + "─" * inner + "┐" + LOG_RESET
-    sep = LOG_CYAN + "├" + "─" * inner + "┤" + LOG_RESET
-    bottom = LOG_CYAN + "└" + "─" * inner + "┘" + LOG_RESET
-
-    lines = [top, boxed(title_text), sep]
-
-    for text, color in rows:
-        lines.append(boxed(text, color))
-
-    lines.append(sep)
-    lines.append(boxed(footer_text, LOG_GREY))
-    lines.append(bottom)
-
-    if total_rows < len(lines) + 3:
-
-        sys.stdout.write("\0337\033[r\0338")
-        sys.stdout.flush()
-
-        return 0
-
-    output = ["\0337", f"\033[{len(lines) + 1};{total_rows}r"]
-
-    for number, line in enumerate(lines, 1):
-        output.append(f"\033[{number};1H{line}\033[K")
-
-    output.append("\0338")
-
-    sys.stdout.write("".join(output))
-    sys.stdout.flush()
-
-    header_active = True
-
-    return len(lines)
-
-def setup_header():
-
-    height = draw_header()
-
-    if height:
-        sys.stdout.write(f"\033[{height + 1};1H")
-        sys.stdout.flush()
-    atexit.register(reset_screen)
-
-
-def reset_screen():
-
-    global header_active
-
-    if not header_active:
-        return
-
-    header_active = False
-
-    total_rows = shutil.get_terminal_size((38, 24)).lines
-
-    sys.stdout.write(f"\033[r\033[{total_rows};1H\n")
-    sys.stdout.flush()
-
-
-def print_system_status(state, connected, percentage, temperature):
-
-    last_status.update(
-        state=state,
-        connected=connected,
-        percentage=percentage,
-        temperature=temperature
-    )
-
-    draw_header()
 
 def waiting_animation():
 
@@ -1018,12 +818,8 @@ def stop_command():
 
 def alarm_loop():
 
-    global alarm_started_at
     print(f"\n{LOG_RED}{get_time()} | THEFT ALARM ACTIVATED!{LOG_RESET}")
     ACTIVE_FILE.touch()
-    alarm_started_at = time.monotonic()
-    last_status["connected"] = False
-    draw_header()
 
     try:
         while True:
@@ -1044,7 +840,6 @@ def alarm_loop():
                     break
 
                 time.sleep(1)
-                draw_header()
 
             if STOP_FILE.exists():
                 break
@@ -1052,7 +847,6 @@ def alarm_loop():
             time.sleep(ALARM_GAP)
 
     finally:
-        alarm_started_at = None
         stop_player()
         ACTIVE_FILE.unlink(missing_ok=True)
 
@@ -1445,7 +1239,6 @@ def main():
                         worker_history.append(session_record)
 
                     active_session = None
-                    uptime_started_at = None
 
                     log_session_ended(len(worker_history), session_record)
                     state = "ALARM"
@@ -1521,7 +1314,6 @@ def main():
     # ==================================
     # WORKER FINALIZATION
     # ==================================
-    header_frozen = True
     volume_guard_enabled.clear()
 
     if active_session is not None:
