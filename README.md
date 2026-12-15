@@ -26,21 +26,24 @@ Battery monitoring and charging protection system for Android using Termux.
 
 ## Installation
 
-Install Termux and Termux:API from a compatible source.
+Install Termux and the Termux:API application from the same source (for example F-Droid). Then, inside Termux, run:
 
-Inside Termux, run:
+    pkg install -y curl
+    curl -fsSL https://raw.githubusercontent.com/ys-nz/YSNZ/main/install.sh -o install.sh
+    bash install.sh
 
-    pkg update && pkg upgrade
-    pkg install python git termux-api
-    termux-setup-storage
-
-Clone the repository:
-
-    git clone https://github.com/ys-nz/YSNZ.git ~/YSNZ
+The installer updates packages, installs `python`, `git` and `termux-api`, asks for storage access, and downloads YSNZ to `~/YSNZ`. Read `install.sh` before running it.
 
 Run YSNZ:
 
     python ~/YSNZ/charging.py
+
+### Manual installation
+
+    pkg update && pkg upgrade
+    pkg install python git termux-api
+    termux-setup-storage
+    git clone https://github.com/ys-nz/YSNZ.git ~/YSNZ
 
 ## Modes
 
